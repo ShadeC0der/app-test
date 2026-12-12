@@ -1,0 +1,35 @@
+<%- include('../partials/cabecera') %>
+<div class="encabezado">
+  <h1>Documentos</h1>
+  <% if (usuario.rol === 'admin') { %><a class="boton" href="/documentos/nuevo">Nuevo documento</a><% } %>
+</div>
+
+<form method="get" action="/documentos" class="busqueda">
+  <input type="search" name="q" value="<%= q %>" placeholder="Buscar por título, descripción, categoría o archivo" maxlength="100">
+  <button type="submit" class="boton boton-secundario">Buscar</button>
+  <% if (q) { %><a href="/documentos">Limpiar</a><% } %>
+</form>
+
+<% if (documentos.length === 0) { %>
+  <div class="vacio"><%= q ? 'No hay documentos que coincidan con la búsqueda.' : 'Aún no hay documentos registrados.' %></div>
+<% } else { %>
+  <table class="tabla">
+    <thead>
+      <tr><th>Título</th><th>Categoría</th><th>Archivo</th><th>Tamaño</th><th>Subido por</th><th>Actualizado</th></tr>
+    </thead>
+    <tbody>
+      <% documentos.forEach(function (d) { %>
+        <tr>
+          <td><a href="/documentos/<%= d.id %>"><%= d.titulo %></a></td>
+          <td><span class="etiqueta"><%= d.categoria %></span></td>
+          <td class="archivo"><%= d.nombre_archivo %></td>
+          <td><%= tamano(d.tamano_bytes) %></td>
+          <td><%= d.creado_por_nombre || '—' %></td>
+          <td><%= fecha(d.actualizado_en) %></td>
+        </tr>
+      <% }) %>
+    </tbody>
+  </table>
+  <p class="secundario"><%= documentos.length %> documento(s)</p>
+<% } %>
+<%- include('../partials/pie') %>

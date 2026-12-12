@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title><%= locals.titulo ? titulo + ' · ' : '' %>Gestión de Documentos</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="/static/estilos.css">
+</head>
+<body>
+<header class="barra">
+  <div class="contenedor barra-interior">
+    <a class="marca" href="/">Gestión de Documentos</a>
+    <% if (locals.usuario) { %>
+      <nav class="menu">
+        <a href="/documentos" class="<%= locals.ruta === '/documentos' ? 'activo' : '' %>">Documentos</a>
+        <% if (usuario.rol === 'admin') { %>
+          <a href="/documentos/nuevo" class="<%= locals.ruta === '/documentos/nuevo' ? 'activo' : '' %>">Nuevo documento</a>
+          <a href="/auditoria" class="<%= locals.ruta === '/auditoria' ? 'activo' : '' %>">Auditoría</a>
+        <% } %>
+      </nav>
+      <div class="sesion">
+        <span class="quien"><%= usuario.username %> <span class="rol rol-<%= usuario.rol %>"><%= usuario.rol %></span></span>
+        <form method="post" action="/logout">
+          <input type="hidden" name="_csrf" value="<%= locals.csrfToken %>">
+          <button type="submit" class="boton boton-secundario boton-chico">Salir</button>
+        </form>
+      </div>
+    <% } %>
+  </div>
+</header>
+<main class="contenedor">
+<% if (locals.flash) { %>
+  <div class="aviso aviso-<%= flash.tipo %>"><%= flash.texto %></div>
+<% } %>

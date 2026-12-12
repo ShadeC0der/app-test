@@ -1,0 +1,40 @@
+<%- include('../partials/cabecera') %>
+<p><a href="<%= nuevo ? '/documentos' : '/documentos/' + doc.id %>">← Volver</a></p>
+<section class="tarjeta">
+  <h1><%= titulo %></h1>
+
+  <% if (errores.length) { %>
+    <div class="aviso aviso-error">
+      <ul><% errores.forEach(function (e) { %><li><%= e %></li><% }) %></ul>
+    </div>
+  <% } %>
+
+  <form method="post" action="<%= accion %>" enctype="multipart/form-data" class="formulario">
+    <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+
+    <label>Título
+      <input type="text" name="titulo" value="<%= doc.titulo %>" required maxlength="200">
+    </label>
+
+    <label>Categoría
+      <select name="categoria" required>
+        <option value="">Elige una categoría</option>
+        <% categorias.forEach(function (c) { %>
+          <option value="<%= c %>" <%= doc.categoria === c ? 'selected' : '' %>><%= c %></option>
+        <% }) %>
+      </select>
+    </label>
+
+    <label>Descripción
+      <textarea name="descripcion" rows="4" maxlength="2000"><%= doc.descripcion %></textarea>
+    </label>
+
+    <label><%= nuevo ? 'Archivo' : 'Reemplazar archivo (opcional)' %>
+      <input type="file" name="archivo" <%= nuevo ? 'required' : '' %> accept="<%= extensiones.join(',') %>">
+      <span class="ayuda">Formatos: <%= extensiones.join(', ') %> · máximo <%= maxMb %> MB<% if (!nuevo) { %> · archivo actual: <%= doc.nombre_archivo %><% } %></span>
+    </label>
+
+    <button type="submit" class="boton"><%= nuevo ? 'Registrar documento' : 'Guardar cambios' %></button>
+  </form>
+</section>
+<%- include('../partials/pie') %>

@@ -1,0 +1,140 @@
+# Gestión de Documentos · EVA4 TI3062
+
+Aplicación web para registrar, consultar y descargar documentos de una organización (escenario D). Está hecha para desplegarse en AWS detrás de un balanceador de carga, con la base de datos en RDS PostgreSQL y los archivos en S3.
+
+**Stack:** Node.js 22 · Express 5 · EJS · PostgreSQL · Amazon S3
+
+## Qué hace
+
+| Rol | Puede |
+| --- | --- |
+| `admin` | Registrar documentos con su archivo, editarlos, reemplazar el archivo, eliminarlos (borrado lógico) y revisar el registro de auditoría |
+| `consulta` | Buscar, ver el detalle y descargar documentos |
+
+El pie de cada página muestra qué servidor EC2 atendió la solicitud y en qué zona. Así se ve en vivo cómo el balanceador reparte el tráfico y cómo la app sigue funcionando si un servidor cae.
+
+## Arquitectura
+
+```
+Usuario ──HTTP 80──> ALB ──3000──> EC2 (Auto Scaling, 2 zonas) ──5432 + SSL──> RDS PostgreSQL (privada)
+                                        │
+                                        ├── S3 (archivos, mediante el rol IAM del servidor)
+                                        └── Parameter Store (/eva4/*: configuración y contraseñas cifradas)
+```
+
+## Controles de seguridad implementados
+
+| Control | Cómo se implementa | NIST SP 800-53 |
+| --- | --- | --- |
+| Autenticación | Usuario y contraseña con hash bcrypt (costo 12). Mensaje de error genérico | IA-2, IA-5 |
+| Bloqueo por intentos fallidos | Máximo 5 intentos fallidos cada 15 minutos por IP | AC-7 |
+| Control de acceso por roles | Rutas protegidas por rol (`admin` / `consulta`); respuesta 403 y registro del intento | AC-3, AC-6 |
+| Expiración de sesión | La sesión vence tras 15 minutos sin actividad; cookie `HttpOnly` y `SameSite=Lax`; nueva sesión al iniciar sesión | AC-12, SC-23 |
+| Protección CSRF | Token por sesión en todos los formularios que modifican datos | SC-23, SI-10 |
+| Validación de entradas | Consultas parametrizadas (sin inyección SQL), salida escapada (sin XSS), tipos y tamaño de archivo restringidos | SI-10 |
+| Cabeceras de seguridad | Helmet: Content-Security-Policy, X-Frame-Options, nosniff, Referrer-Policy | SC-18, SC-7 |
+| Cifrado en tránsito a la BD | `sslmode=require` y verificación del certificado de Amazon RDS | SC-8, SC-13 |
+| Archivos privados | S3 sin acceso público; descargas con URL firmada que vence en 5 minutos; cifrado SSE-S3 | AC-3, SC-28 |
+| Sin claves en el código | Credenciales de AWS desde el rol del servidor; contraseñas desde Parameter Store | IA-5, SC-12 |
+| Mínimo privilegio en la BD | `app_user` sin `DELETE` ni DDL; la tabla de auditoría solo admite `INSERT` y `SELECT` | AC-6, AU-9 |
+| Auditoría | Inicios de sesión, accesos denegados, creación, edición, eliminación y descarga de documentos | AU-2, AU-3, AU-12 |
+| Servicio endurecido | Corre con un usuario de sistema sin login; systemd con `ProtectSystem=strict` y `NoNewPrivileges` | CM-7, AC-6 |
+| Alta disponibilidad | Sesiones guardadas en PostgreSQL: cualquier servidor atiende al usuario, aunque otro caiga | CP-10 |
+
+## Despliegue en AWS
+
+La infraestructura se configura con la guía del grupo (EVA4 TI3062 — Guía de configuración AWS paso a paso). Resumen de lo que toca a la app:
+
+1. **Base de datos** (una sola vez, desde un servidor con acceso a RDS): crear `app_user` según la guía y luego cargar las tablas como `dbadmin`:
+
+   ```bash
+   psql "host=ENDPOINT_RDS port=5432 dbname=appdb user=dbadmin sslmode=require" -f schema.sql
+   ```
+
+2. **Parámetros** en Systems Manager → Parameter Store (región `us-east-1`):
+
+   | Nombre | Tipo |
+   | --- | --- |
+   | `/eva4/DB_HOST` | String |
+   | `/eva4/DB_PORT` | String |
+   | `/eva4/DB_NAME` | String |
+   | `/eva4/DB_USER` | String |
+   | `/eva4/DB_PASSWORD` | SecureString |
+   | `/eva4/S3_BUCKET` | String |
+   | `/eva4/SESSION_SECRET` | SecureString |
+
+3. **User data** de la plantilla de lanzamiento (Amazon Linux 2023, perfil `LabInstanceProfile`):
+
+   ```bash
+   #!/bin/bash
+   set -euxo pipefail
+   dnf install -y git
+   git clone https://github.com/ShadeC0der/app-test.git /opt/app
+   cd /opt/app
+   bash install.sh
+   ```
+
+   `install.sh` instala Node.js 22 (verificando su checksum), las dependencias y el certificado de RDS; genera `.env` desde Parameter Store; crea el servicio `eva4-app` y comprueba que `/health` responda.
+
+4. **Crear los usuarios de la app** (una vez, conectado por SSH o Session Manager a cualquier servidor de la app):
+
+   ```bash
+   cd /opt/app
+   sudo /usr/local/bin/node scripts/crear-usuario.js admin admin
+   sudo /usr/local/bin/node scripts/crear-usuario.js lector consulta
+   ```
+
+   Pide la contraseña por teclado (mínimo 10 caracteres). Si el usuario ya existe, cambia su contraseña y rol.
+
+### Operación en el servidor
+
+| Tarea | Comando |
+| --- | --- |
+| Ver estado | `systemctl status eva4-app` |
+| Ver logs | `journalctl -u eva4-app -f` |
+| Reiniciar | `sudo systemctl restart eva4-app` |
+| Actualizar desde GitHub | `sudo bash /opt/app/actualizar.sh` |
+| Revisar la instalación | `sudo tail -100 /var/log/cloud-init-output.log` |
+
+## Contrato con la infraestructura
+
+| Tema | Valor |
+| --- | --- |
+| Puerto | `3000` |
+| Health check | `GET /health` → `200` sin login |
+| Configuración | Parameter Store `/eva4/*`, región `us-east-1` |
+| Base de datos | PostgreSQL, `sslmode=require`, usuario `app_user` |
+| Archivos | S3 mediante el rol IAM del servidor |
+
+## Desarrollo local
+
+Requiere Node.js 20 o superior y PostgreSQL.
+
+```bash
+cp .env.example .env        # completar DB_PASSWORD y SESSION_SECRET (openssl rand -hex 32)
+npm install
+psql ... -f schema.sql      # como dueño de la base, después de crear app_user
+node scripts/crear-usuario.js admin admin
+npm start                   # http://localhost:3000
+```
+
+Con `S3_BUCKET` vacío, los archivos se guardan en `./uploads`. Con `DB_SSL=disable` se conecta sin cifrado (solo local).
+
+## Estructura
+
+```
+server.js              Arranque, cabeceras de seguridad, sesiones y rutas
+src/config.js          Variables de entorno (.env)
+src/db.js              Conexión a PostgreSQL con SSL
+src/storage.js         S3 (o carpeta local en desarrollo)
+src/auth.js            Sesión, roles, CSRF y utilidades de vistas
+src/audit.js           Registro de auditoría
+src/instance.js        ID y zona de la instancia EC2 (IMDSv2)
+src/routes/            Login, documentos y auditoría
+views/                 Plantillas EJS
+public/estilos.css     Estilos
+scripts/crear-usuario.js
+schema.sql             Tablas y permisos de mínimo privilegio
+install.sh             Instalación en Amazon Linux 2023
+actualizar.sh          Actualización desde GitHub
+```

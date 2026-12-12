@@ -1,0 +1,9 @@
+</main>
+<footer class="pie">
+  <div class="contenedor">
+    Atendido por el servidor <code><%= locals.instancia ? instancia.id : '—' %></code>
+    <% if (locals.instancia && instancia.az) { %> · zona <code><%= instancia.az %></code><% } %>
+  </div>
+</footer>
+</body>
+</html>

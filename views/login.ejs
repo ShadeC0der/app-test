@@ -1,0 +1,17 @@
+<%- include('partials/cabecera') %>
+<section class="tarjeta tarjeta-login">
+  <h1>Iniciar sesión</h1>
+  <p class="secundario">Acceso solo para usuarios autorizados.</p>
+  <% if (aviso) { %><div class="aviso aviso-info"><%= aviso %></div><% } %>
+  <% if (error) { %><div class="aviso aviso-error"><%= error %></div><% } %>
+  <form method="post" action="/login" class="formulario" autocomplete="on">
+    <label>Usuario
+      <input type="text" name="username" value="<%= username %>" required maxlength="50" autofocus autocomplete="username">
+    </label>
+    <label>Contraseña
+      <input type="password" name="password" required maxlength="200" autocomplete="current-password">
+    </label>
+    <button type="submit" class="boton">Entrar</button>
+  </form>
+</section>
+<%- include('partials/pie') %>

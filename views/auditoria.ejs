@@ -1,0 +1,35 @@
+<%- include('partials/cabecera') %>
+<div class="encabezado">
+  <h1>Registro de auditoría</h1>
+</div>
+<p class="secundario">Últimos 300 eventos de la aplicación. Este registro no se puede modificar desde la app.</p>
+
+<form method="get" action="/auditoria" class="busqueda">
+  <select name="accion">
+    <option value="">Todas las acciones</option>
+    <% acciones.forEach(function (a) { %>
+      <option value="<%= a %>" <%= accion === a ? 'selected' : '' %>><%= a %></option>
+    <% }) %>
+  </select>
+  <button type="submit" class="boton boton-secundario">Filtrar</button>
+</form>
+
+<% if (eventos.length === 0) { %>
+  <div class="vacio">No hay eventos registrados.</div>
+<% } else { %>
+  <table class="tabla tabla-compacta">
+    <thead><tr><th>Fecha</th><th>Usuario</th><th>Acción</th><th>Detalle</th><th>IP</th></tr></thead>
+    <tbody>
+      <% eventos.forEach(function (e) { %>
+        <tr>
+          <td class="sin-salto"><%= fecha(e.fecha) %></td>
+          <td><%= e.username || '—' %></td>
+          <td><span class="accion accion-<%= e.accion.toLowerCase() %>"><%= e.accion %></span></td>
+          <td><%= e.detalle %></td>
+          <td><code><%= e.ip %></code></td>
+        </tr>
+      <% }) %>
+    </tbody>
+  </table>
+<% } %>
+<%- include('partials/pie') %>

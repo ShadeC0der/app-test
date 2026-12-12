@@ -1,0 +1,36 @@
+<%- include('../partials/cabecera') %>
+<p><a href="/documentos">← Volver a documentos</a></p>
+<section class="tarjeta">
+  <div class="encabezado">
+    <h1><%= doc.titulo %></h1>
+    <span class="etiqueta"><%= doc.categoria %></span>
+  </div>
+
+  <% if (doc.descripcion) { %><p class="descripcion"><%= doc.descripcion %></p><% } %>
+
+  <dl class="ficha">
+    <dt>Archivo</dt><dd><%= doc.nombre_archivo %> (<%= tamano(doc.tamano_bytes) %>)</dd>
+    <dt>Subido por</dt><dd><%= doc.creado_por_nombre || '—' %> · <%= fecha(doc.creado_en) %></dd>
+    <dt>Última modificación</dt><dd><%= doc.actualizado_por_nombre || '—' %> · <%= fecha(doc.actualizado_en) %></dd>
+  </dl>
+
+  <div class="acciones">
+    <a class="boton" href="/documentos/<%= doc.id %>/descargar">Descargar</a>
+    <% if (usuario.rol === 'admin') { %>
+      <a class="boton boton-secundario" href="/documentos/<%= doc.id %>/editar">Editar</a>
+    <% } %>
+  </div>
+</section>
+
+<% if (usuario.rol === 'admin') { %>
+  <section class="tarjeta zona-peligro">
+    <h2>Eliminar documento</h2>
+    <p class="secundario">El documento deja de aparecer en el listado. El registro y el archivo se conservan para auditoría.</p>
+    <form method="post" action="/documentos/<%= doc.id %>/eliminar" class="en-linea">
+      <input type="hidden" name="_csrf" value="<%= csrfToken %>">
+      <label class="casilla"><input type="checkbox" name="confirmar" value="si"> Confirmo que quiero eliminarlo</label>
+      <button type="submit" class="boton boton-peligro">Eliminar</button>
+    </form>
+  </section>
+<% } %>
+<%- include('../partials/pie') %>
