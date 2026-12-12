@@ -41,50 +41,72 @@ Usuario ──HTTP 80──> ALB ──3000──> EC2 (Auto Scaling, 2 zonas) �
 | Servicio endurecido | Corre con un usuario de sistema sin login; systemd con `ProtectSystem=strict` y `NoNewPrivileges` | CM-7, AC-6 |
 | Alta disponibilidad | Sesiones guardadas en PostgreSQL: cualquier servidor atiende al usuario, aunque otro caiga | CP-10 |
 
-## Despliegue en AWS
+## Despliegue en AWS (3 pasos)
 
-La infraestructura se configura con la guía del grupo (EVA4 TI3062 — Guía de configuración AWS paso a paso). Resumen de lo que toca a la app:
+Requisitos previos: la red, los grupos de seguridad, el bucket S3 y la base de datos RDS (`eva4-db`, base `appdb`, usuario `dbadmin`) ya creados según la guía del grupo (Pasos 1 a 4), y el servidor de prueba `eva4-prueba` en la VPC, con `LabInstanceProfile`.
 
-1. **Base de datos** (una sola vez, desde un servidor con acceso a RDS): crear `app_user` según la guía y luego cargar las tablas como `dbadmin`:
+### 1. Preparar base de datos y configuración (una sola vez)
 
-   ```bash
-   psql "host=ENDPOINT_RDS port=5432 dbname=appdb user=dbadmin sslmode=require" -f schema.sql
-   ```
+En `eva4-prueba` (por SSH o Session Manager):
 
-2. **Parámetros** en Systems Manager → Parameter Store (región `us-east-1`):
+```bash
+sudo dnf install -y git
+git clone https://github.com/ShadeC0der/app-test.git
+bash app-test/scripts/preparar-aws.sh
+```
 
-   | Nombre | Tipo |
-   | --- | --- |
-   | `/eva4/DB_HOST` | String |
-   | `/eva4/DB_PORT` | String |
-   | `/eva4/DB_NAME` | String |
-   | `/eva4/DB_USER` | String |
-   | `/eva4/DB_PASSWORD` | SecureString |
-   | `/eva4/S3_BUCKET` | String |
-   | `/eva4/SESSION_SECRET` | SecureString |
+El script detecta solo el endpoint de `eva4-db` y el bucket `eva4-documentos-*`, y **solo pide la contraseña de `dbadmin`**. Luego:
 
-3. **User data** de la plantilla de lanzamiento (Amazon Linux 2023, perfil `LabInstanceProfile`):
+- crea `app_user` con una contraseña aleatoria y privilegios mínimos;
+- carga `schema.sql` (tablas y permisos);
+- crea los usuarios de la app `admin` (rol admin) y `lector` (rol consulta) con contraseñas aleatorias, **que muestra una sola vez**;
+- guarda todo en Parameter Store: `/eva4/DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USER`, `DB_PASSWORD` (SecureString), `S3_BUCKET`, `SESSION_SECRET` (SecureString).
 
-   ```bash
-   #!/bin/bash
-   set -euxo pipefail
-   dnf install -y git
-   git clone https://github.com/ShadeC0der/app-test.git /opt/app
-   cd /opt/app
-   bash install.sh
-   ```
+Se puede repetir sin romper nada: reutiliza las contraseñas que ya estén en Parameter Store y no cambia las de los usuarios que ya existen. Si el laboratorio bloquea Parameter Store, genera `~/eva4-user-data-plan-b.sh` para usarlo como User data (plan B).
 
-   `install.sh` instala Node.js 22 (verificando su checksum), las dependencias y el certificado de RDS; genera `.env` desde Parameter Store; crea el servicio `eva4-app` y comprueba que `/health` responda.
+Para elegir las contraseñas de los usuarios de la app en vez de generarlas: `ADMIN_PASSWORD='...' LECTOR_PASSWORD='...' bash app-test/scripts/preparar-aws.sh` (mínimo 10 caracteres).
 
-4. **Crear los usuarios de la app** (una vez, conectado por SSH o Session Manager a cualquier servidor de la app):
+### 2. User data de la plantilla de lanzamiento
 
-   ```bash
-   cd /opt/app
-   sudo /usr/local/bin/node scripts/crear-usuario.js admin admin
-   sudo /usr/local/bin/node scripts/crear-usuario.js lector consulta
-   ```
+Amazon Linux 2023, perfil `LabInstanceProfile`, IMDSv2 obligatorio:
 
-   Pide la contraseña por teclado (mínimo 10 caracteres). Si el usuario ya existe, cambia su contraseña y rol.
+```bash
+#!/bin/bash
+set -euxo pipefail
+dnf install -y git
+git clone https://github.com/ShadeC0der/app-test.git /opt/app
+cd /opt/app
+bash install.sh
+```
+
+`install.sh` instala Node.js 22 (verificando su checksum), las dependencias y el certificado de RDS; genera `.env` desde Parameter Store (si `.env` ya existe, lo respeta); crea el servicio `eva4-app`; comprueba que `/health` responda y al final ejecuta el diagnóstico de base de datos y S3.
+
+### 3. Comprobar
+
+En el servidor: `sudo tail -40 /var/log/cloud-init-output.log`. Debe terminar con:
+
+```
+[install] App funcionando: {"estado":"ok",...}
+  OK    Conexión a PostgreSQL ... como app_user (SSL: require)
+  OK    Tablas usuarios, documentos, auditoria y sesiones
+  OK    Usuarios de la app: 1 admin, 1 consulta
+  OK    Acceso al bucket S3 eva4-documentos-...
+Resultado: todo bien.
+```
+
+Después, con el balanceador y el Auto Scaling creados, abre `http://DNS_DEL_ALB` y entra con `admin` o `lector`.
+
+Si algo falla, `cd /opt/app && sudo node scripts/diagnostico.js` indica la causa probable.
+
+### Gestionar usuarios de la app
+
+En cualquier servidor de la app (crea el usuario o cambia su contraseña y rol):
+
+```bash
+cd /opt/app
+sudo node scripts/crear-usuario.js admin admin
+sudo node scripts/crear-usuario.js lector consulta
+```
 
 ### Operación en el servidor
 
@@ -95,6 +117,7 @@ La infraestructura se configura con la guía del grupo (EVA4 TI3062 — Guía de
 | Reiniciar | `sudo systemctl restart eva4-app` |
 | Actualizar desde GitHub | `sudo bash /opt/app/actualizar.sh` |
 | Revisar la instalación | `sudo tail -100 /var/log/cloud-init-output.log` |
+| Diagnóstico (BD y S3) | `cd /opt/app && sudo node scripts/diagnostico.js` |
 
 ## Contrato con la infraestructura
 
@@ -133,7 +156,9 @@ src/instance.js        ID y zona de la instancia EC2 (IMDSv2)
 src/routes/            Login, documentos y auditoría
 views/                 Plantillas EJS
 public/estilos.css     Estilos
-scripts/crear-usuario.js
+scripts/crear-usuario.js     Crear usuarios o cambiar su contraseña
+scripts/preparar-aws.sh      Preparación inicial de RDS y Parameter Store (una vez)
+scripts/diagnostico.js       Revisión de configuración, BD y S3
 schema.sql             Tablas y permisos de mínimo privilegio
 install.sh             Instalación en Amazon Linux 2023
 actualizar.sh          Actualización desde GitHub
