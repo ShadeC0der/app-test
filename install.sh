@@ -11,6 +11,8 @@ NODE_MAJOR="22"
 NODE_DIR="/usr/local/lib/nodejs"
 PARAM_PATH="/eva4"
 export PATH="/usr/local/bin:${PATH}"
+# cloud-init ejecuta el User data sin HOME: npm lo necesita para su caché.
+export HOME="${HOME:-/root}"
 
 log() { echo "[install] $*"; }
 
@@ -52,6 +54,9 @@ else
   ln -sf "${NODE_DIR}/bin/node" /usr/local/bin/node
   ln -sf "${NODE_DIR}/bin/npm" /usr/local/bin/npm
   ln -sf "${NODE_DIR}/bin/npx" /usr/local/bin/npx
+  # sudo en Amazon Linux no incluye /usr/local/bin en su PATH: así funciona "sudo node ...".
+  [ -e /usr/bin/node ] || ln -s "${NODE_DIR}/bin/node" /usr/bin/node
+  [ -e /usr/bin/npm ] || ln -s "${NODE_DIR}/bin/npm" /usr/bin/npm
   log "Node.js $(node -v) instalado."
 fi
 NODE_BIN="$(command -v node)"
@@ -80,10 +85,22 @@ if [ -f .env ]; then
   log ".env ya existe; se conserva."
 else
   log "Leyendo configuración desde Parameter Store (${PARAM_PATH})..."
-  PARAMS="$(aws ssm get-parameters-by-path --path "${PARAM_PATH}" --with-decryption \
-    --region "${REGION}" --query 'Parameters[].[Name,Value]' --output text)"
+  if ! PARAMS="$(aws ssm get-parameters-by-path --path "${PARAM_PATH}" --with-decryption \
+      --region "${REGION}" --query 'Parameters[].[Name,Value]' --output text)"; then
+    echo "No se pudo leer Parameter Store. ¿La instancia tiene el perfil LabInstanceProfile?" >&2
+    echo "Si el laboratorio bloquea Parameter Store, usa el plan B (scripts/preparar-aws.sh lo genera)." >&2
+    exit 1
+  fi
   if [ -z "${PARAMS}" ]; then
-    echo "No se encontraron parámetros en ${PARAM_PATH}. Revisa el Paso 5 (parte D) de la guía." >&2
+    echo "No hay parámetros en ${PARAM_PATH}. Ejecuta primero scripts/preparar-aws.sh desde eva4-prueba." >&2
+    exit 1
+  fi
+  FALTAN=""
+  for P in DB_HOST DB_NAME DB_USER DB_PASSWORD SESSION_SECRET; do
+    grep -q "^${PARAM_PATH}/${P}"$'\t' <<<"${PARAMS}" || FALTAN="${FALTAN} ${P}"
+  done
+  if [ -n "${FALTAN}" ]; then
+    echo "Faltan parámetros en Parameter Store:${FALTAN}. Ejecuta scripts/preparar-aws.sh." >&2
     exit 1
   fi
   umask 077
@@ -91,7 +108,7 @@ else
     echo "${PARAMS}" | while IFS=$'\t' read -r NAME VALUE; do
       printf "%s='%s'\n" "${NAME#${PARAM_PATH}/}" "${VALUE}"
     done
-    echo "${PARAMS}" | grep -q "^${PARAM_PATH}/PORT"$'\t' || echo "PORT=3000"
+    grep -q "^${PARAM_PATH}/PORT"$'\t' <<<"${PARAMS}" || echo "PORT=3000"
     echo "AWS_REGION=${REGION}"
     echo "DB_SSL=require"
     echo "NODE_ENV=production"
@@ -143,6 +160,9 @@ systemctl restart "${SERVICE}"
 for i in $(seq 1 30); do
   if curl -fsS --max-time 2 http://localhost:3000/health >/dev/null; then
     log "App funcionando: $(curl -fsS http://localhost:3000/health)"
+    # Revisión de BD y S3: solo informa (no detiene la instalación; /health no depende de la BD).
+    log "Diagnóstico de la conexión con la base de datos y S3:"
+    "${NODE_BIN}" scripts/diagnostico.js || log "AVISO: revisa las fallas de arriba (sudo node scripts/diagnostico.js para repetir)."
     exit 0
   fi
   sleep 2
